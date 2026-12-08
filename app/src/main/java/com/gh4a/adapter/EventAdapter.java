@@ -154,7 +154,8 @@ public class EventAdapter extends RootAdapter<GitHubEvent, EventAdapter.EventVie
             case CreateEvent: {
                 CreatePayload payload = (CreatePayload) event.payload();
                 if (payload.refType() == ReferenceType.Repository) {
-                    return res.getString(R.string.event_create_repo_desc, eventRepo.repoWithUserName());
+                    return res.getString(R.string.event_create_repo_desc,
+                            formatFromRepoIdentifier(eventRepo));
                 }
                 break;
             }
