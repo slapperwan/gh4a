@@ -25,11 +25,14 @@ import android.text.SpannableString;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
+import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
+import android.widget.Toast;
 
+import com.gh4a.ApiRequestException;
 import com.gh4a.Gh4Application;
 import com.gh4a.R;
 import com.gh4a.ServiceFactory;
@@ -48,6 +51,7 @@ import com.gh4a.utils.HtmlUtils;
 import com.gh4a.utils.HttpImageGetter;
 import com.gh4a.utils.IntentUtils;
 import com.gh4a.utils.RxUtils;
+import com.gh4a.utils.StarListHelper;
 import com.gh4a.utils.StringUtils;
 import com.gh4a.utils.UiUtils;
 import com.gh4a.widget.IntentSpan;
@@ -64,9 +68,12 @@ import com.gh4a.widget.OverviewRow;
 import com.vdurmont.emoji.EmojiParser;
 
 import java.net.HttpURLConnection;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 
+import androidx.appcompat.app.AlertDialog;
 import io.reactivex.Single;
 import retrofit2.Response;
 
@@ -375,7 +382,12 @@ public class RepositoryFragment extends LoadingFragmentBase implements
             toggleWatchingState();
         } else if (row == mStarsRow && mIsStarring != null) {
             mStarsRow.setText(null);
-            toggleStarringState();
+            if (mIsStarring) {
+                // Like the star menu on github.com: edit the star lists or unstar
+                loadStarListsAndShowDialog(true);
+            } else {
+                toggleStarringState();
+            }
         }
     }
 
@@ -471,12 +483,120 @@ public class RepositoryFragment extends LoadingFragmentBase implements
                                 .stargazersCount(mRepository.stargazersCount() + (mIsStarring ? 1 : -1))
                                 .build();
                         updateStargazerUi();
+                        if (mIsStarring) {
+                            mStarsRow.setText(null);
+                            loadStarListsAndShowDialog(false);
+                        }
                     }
                 }, error -> {
                     handleActionFailure("Updating repo starring state failed", error);
                     updateStargazerUi();
                 });
 
+    }
+
+    private void loadStarListsAndShowDialog(boolean offerUnstar) {
+        StarListHelper.loadLists(mRepository.owner().login(), mRepository.name())
+                .compose(RxUtils::doInBackground)
+                .subscribe(state -> {
+                    updateStargazerUi();
+                    if (!isAdded()) {
+                        return;
+                    }
+                    if (!state.lists.isEmpty()) {
+                        showStarListsDialog(state, offerUnstar);
+                    } else if (offerUnstar) {
+                        // Without any lists, the star icon simply toggles as before
+                        mStarsRow.setText(null);
+                        toggleStarringState();
+                    }
+                }, error -> {
+                    updateStargazerUi();
+                    Log.w(Gh4Application.LOG_TAG, "Loading star lists failed", error);
+                    if (!isAdded()) {
+                        return;
+                    }
+                    AlertDialog.Builder builder = new AlertDialog.Builder(requireContext())
+                            .setTitle(R.string.repo_lists_load_failed)
+                            .setMessage(describeStarListsError(error));
+                    if (offerUnstar) {
+                        builder.setPositiveButton(R.string.repo_unstar_action,
+                                        (dialog, which) -> unstarFromDialog())
+                                .setNegativeButton(R.string.cancel, null);
+                    } else {
+                        builder.setPositiveButton(R.string.ok, null);
+                    }
+                    builder.show();
+                });
+    }
+
+    private static String describeStarListsError(Throwable error) {
+        String message = error.getMessage();
+        if (error instanceof ApiRequestException) {
+            message = "HTTP " + ((ApiRequestException) error).getStatus()
+                    + (message != null ? ": " + message : "");
+        }
+        return message != null ? message : error.getClass().getSimpleName();
+    }
+
+    private void showStarListsDialog(StarListHelper.StarListState state, boolean offerUnstar) {
+        final int count = state.lists.size();
+        final String[] names = new String[count];
+        final boolean[] initial = new boolean[count];
+        final boolean[] checked = new boolean[count];
+        for (int i = 0; i < count; i++) {
+            names[i] = state.lists.get(i).name;
+            initial[i] = state.lists.get(i).containsRepository;
+            checked[i] = initial[i];
+        }
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(requireContext())
+                .setTitle(R.string.repo_lists_title)
+                .setMultiChoiceItems(names, checked,
+                        (dialog, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton(R.string.save, (dialog, which) -> {
+                    List<String> listIds = new ArrayList<>();
+                    boolean changed = false;
+                    for (int i = 0; i < count; i++) {
+                        if (checked[i]) {
+                            listIds.add(state.lists.get(i).id);
+                        }
+                        changed |= checked[i] != initial[i];
+                    }
+                    if (changed) {
+                        updateStarLists(state.repositoryId, listIds);
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null);
+        if (offerUnstar) {
+            builder.setNeutralButton(R.string.repo_unstar_action,
+                    (dialog, which) -> unstarFromDialog());
+        }
+        builder.show();
+    }
+
+    private void unstarFromDialog() {
+        if (mIsStarring != null && mIsStarring) {
+            mStarsRow.setText(null);
+            toggleStarringState();
+        }
+    }
+
+    private void updateStarLists(String repositoryId, List<String> listIds) {
+        StarListHelper.updateLists(repositoryId, listIds)
+                .compose(RxUtils::doInBackground)
+                .subscribe(result -> Toast.makeText(Gh4Application.get(),
+                                R.string.repo_lists_updated, Toast.LENGTH_SHORT).show(),
+                        error -> {
+                            Log.w(Gh4Application.LOG_TAG, "Updating star lists failed", error);
+                            if (isAdded()) {
+                                new AlertDialog.Builder(requireContext())
+                                        .setTitle(R.string.repo_lists_update_failed)
+                                        .setMessage(describeStarListsError(error))
+                                        .setPositiveButton(R.string.ok, null)
+                                        .show();
+                            }
+                        });
     }
 
     private void toggleWatchingState() {
