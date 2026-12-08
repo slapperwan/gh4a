@@ -296,6 +296,10 @@
     <string name="repo_select_ref_dialog_title">Select branch or tag</string>
     <string name="repo_unwatch_action">Unwatch</string>
     <string name="repo_unstar_action">Unstar</string>
+    <string name="repo_lists_title">Add to lists</string>
+    <string name="repo_lists_load_failed">Your lists could not be loaded</string>
+    <string name="repo_lists_update_failed">Updating lists failed</string>
+    <string name="repo_lists_updated">Lists updated</string>
     <string name="repo_download_action">Download code as ZIP</string>
     <string name="repo_contributors">Contributors</string>
     <string name="repo_collaborators">Collaborators</string>
